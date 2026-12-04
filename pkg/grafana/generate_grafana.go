@@ -1,3 +1,11 @@
+// Package generate generates Grafana dashboard ConfigMaps from a YAML configuration.
+//
+// The "openapi" panel type extracts API paths with encoding/json instead of
+// kin-openapi, so that the transitive dependencies santhosh-tekuri/jsonschema/v6
+// and dlclark/regexp2 (affected by CVE-2026-77299, DoS via unbounded memory
+// allocation during pattern matching) are no longer required. Apart from
+// dropping the openapi document validation, the generated dashboard output
+// is unchanged.
 package generate
 
 import (
@@ -11,8 +19,6 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
-
-	"github.com/getkin/kin-openapi/openapi3"
 )
 
 // toPtr returns a pointer copy of value.
@@ -23,7 +29,6 @@ func toPtr[T any](v T) *T {
 func GenerateGrafana(configFile string, outputFile string) {
 	var (
 		config                 *Config
-		doc                    *openapi3.T
 		rowNum, panelId, fldId int
 		err                    error
 		panel                  Panel
@@ -87,14 +92,9 @@ func GenerateGrafana(configFile string, outputFile string) {
 			grafana.Panels = append(grafana.Panels, panel)
 		case "openapi":
 			openapiPanelPresents = true
-			// Load and validate openapi
-			loader := openapi3.NewLoader()
-			loader.IsExternalRefsAllowed = true
-			doc, err = loader.LoadFromFile(*panelItem.Path)
+			// Load openapi and extract the paths
+			paths, err := loadOpenAPIPaths(*panelItem.Path)
 			logErrorAndExit(err)
-			err = doc.Validate(loader.Context)
-			logErrorAndExit(err)
-			paths := keys(doc.Paths.Map())
 			sort.StringSlice(paths).Sort()
 			skipSA := false
 			if config.Grafana.SkipServiceAccount != nil {
@@ -955,9 +955,9 @@ metadata:
 	)
 }
 
-func logErrorAndExit(err error, values ...interface{}) {
+func logErrorAndExit(err error) {
 	if err != nil {
-		fmt.Printf(err.Error()+"\n", values...)
+		fmt.Println(err.Error())
 		os.Exit(1)
 	}
 }
@@ -1090,13 +1090,33 @@ func updateGrafanaService(panelItem *ConfigPanelItem, service string) {
 	panelItem.Latency = toPtr(strings.Replace(*panelItem.Latency, "grafana.service", service, -1))
 }
 
-// Keys creates an array of the map keys.
-func keys[K comparable, V any](in map[K]V) []K {
-	result := make([]K, 0, len(in))
-
-	for k := range in {
-		result = append(result, k)
+// loadOpenAPIPaths reads an OpenAPI document and returns its (unsorted) path keys.
+// It replaces kin-openapi, which was only needed to enumerate the paths and
+// dragged in santhosh-tekuri/jsonschema and dlclark/regexp2 (CVE-2026-77299).
+// Like kin-openapi's loader, it accepts both JSON and YAML documents.
+func loadOpenAPIPaths(openapiFile string) ([]string, error) {
+	content, err := os.ReadFile(openapiFile)
+	if err != nil {
+		return nil, err
 	}
 
-	return result
+	var doc struct {
+		Paths map[string]any `json:"paths" yaml:"paths"`
+	}
+	if err = json.Unmarshal(content, &doc); err != nil {
+		if err = yaml.Unmarshal(content, &doc); err != nil {
+			return nil, err
+		}
+	}
+
+	// Skip extension fields (e.g. "x-owner"): per the OpenAPI spec real path
+	// keys always begin with "/", and kin-openapi's Paths.Map() excluded them.
+	result := make([]string, 0, len(doc.Paths))
+	for path := range doc.Paths {
+		if strings.HasPrefix(path, "/") {
+			result = append(result, path)
+		}
+	}
+
+	return result, nil
 }
