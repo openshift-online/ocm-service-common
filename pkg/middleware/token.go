@@ -34,24 +34,25 @@ func NewTokenAuthMiddleware(connection *sdk.Connection) (*TokenAuthMiddleware, e
 }
 
 func (t *TokenAuthMiddleware) Authenticate(ctx context.Context, headers http.Header) (string, string) {
-	var token string
+	var clusterID, token string
 
 	// parse Authorization: AccessToken header
 	authHeader := headers.Get("Authorization")
-	headerParts := strings.Split(authHeader, " ")
+	headerParts := strings.Fields(authHeader)
 	if len(headerParts) == 2 && headerParts[0] == AccessToken {
-		authParts := strings.Split(headerParts[1], ":")
-		if len(authParts) == 2 {
+		authParts := strings.SplitN(headerParts[1], ":", 2)
+		if len(authParts) == 2 && authParts[0] != "" && authParts[1] != "" {
+			clusterID = authParts[0]
 			token = authParts[1]
 		}
 	}
 
 	// request Token Authorization to find account from header information
-	if len(token) > 0 {
+	if clusterID != "" && token != "" {
 		request, err := v1.NewTokenAuthorizationRequest().AuthorizationToken(token).Build()
 		if err == nil {
 			api := t.connection.AccountsMgmt().V1()
-			response, err := api.TokenAuthorization().Post().Request(request).SendContext(ctx)
+			response, err := api.TokenAuthorization().Post().Parameter("cluster_id", clusterID).Request(request).SendContext(ctx)
 
 			if err == nil {
 				readResponse, ok := response.GetResponse()

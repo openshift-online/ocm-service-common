@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/ghttp"
 	v1 "github.com/openshift-online/ocm-sdk-go/accountsmgmt/v1"
 	"github.com/openshift-online/ocm-sdk-go/authentication"
 	. "github.com/openshift-online/ocm-sdk-go/testing"
@@ -72,7 +73,10 @@ func TestTokenMiddlewareSuccess(t *testing.T) {
 	Expect(err).ToNot(HaveOccurred())
 	apiServer.AppendHandlers(
 		RespondWithJSON(http.StatusOK, generateAccountListJSON([]v1.Account{*acc})),
-		RespondWithJSON(http.StatusOK, generateTokenAuthorizationJSON(*acc)),
+		ghttp.CombineHandlers(
+			ghttp.VerifyRequest(http.MethodPost, "/api/accounts_mgmt/v1/token_authorization", "cluster_id=b82847e7-dde7-4fb5-a55a-ab00b7b7dc62"),
+			RespondWithJSON(http.StatusOK, generateTokenAuthorizationJSON(*acc)),
+		),
 	)
 	suite, err := test.BuildTestSuite(testSuiteSpec)
 	Expect(suite).NotTo(BeNil())
@@ -136,6 +140,18 @@ func TestTokenMiddlewareFailure(t *testing.T) {
 	missingAccountId, missingUsername = tokenMiddleware.Authenticate(context.Background(), headers)
 
 	// No account found
+	Expect(missingAccountId).To(BeEmpty())
+	Expect(missingUsername).To(BeEmpty())
+
+	headers["Authorization"] = []string{"AccessToken :token"}
+	missingAccountId, missingUsername = tokenMiddleware.Authenticate(context.Background(), headers)
+
+	Expect(missingAccountId).To(BeEmpty())
+	Expect(missingUsername).To(BeEmpty())
+
+	headers["Authorization"] = []string{"AccessToken cluster-id:"}
+	missingAccountId, missingUsername = tokenMiddleware.Authenticate(context.Background(), headers)
+
 	Expect(missingAccountId).To(BeEmpty())
 	Expect(missingUsername).To(BeEmpty())
 }
