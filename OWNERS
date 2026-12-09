@@ -1,6 +1,7 @@
 approvers:
   - rosa-services-focaccia
   - rosa-services-fibonacci
+  - rosa-services-ams
 # can approve but won't be assigned directly to reviewers
 advisory_approvers:
   - tdrozdowski
@@ -8,3 +9,4 @@ advisory_approvers:
 reviewers:
   - rosa-services-focaccia
   - rosa-services-fibonacci
+  - rosa-services-ams
